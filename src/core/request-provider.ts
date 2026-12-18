@@ -1,15 +1,31 @@
-import type { ProviderPreset, RequestProvider } from './request-command.js'
+import { type CnbRemote, parseCnbRemote } from './cnb-request.js'
+import type { RequestProvider } from './request-command.js'
 import { git, gitOutput } from '../git/client.js'
 import { run } from '../runtime/runner.js'
 
+export type ResolvedProviderPreset =
+  | { kind: 'cnb-git'; provider: 'cnb' }
+  | { kind: 'cnb-cli'; provider: 'cnb'; remote: CnbRemote | null }
+  | { kind: 'cnb-oauth'; provider: 'cnb-oauth' }
+  | { kind: 'github'; provider: 'github' }
+  | { kind: 'gitlab'; provider: 'gitlab' }
+
 /**
  * Resolves the configured provider to a command preset for the current `origin`.
- * `auto` detects the host and only picks a preset whose CLI is installed; `cnb-oauth` applies to CNB origins and
- * falls back to the same detection elsewhere.
+ * `auto` detects the host and only picks a preset whose CLI is installed (`git cnb` or `cnb`, `gh`, `glab`);
+ * `cnb` prefers `git cnb` and falls back to `@cnbcool/cnb-cli` (`cnb`); `cnb-oauth` applies to CNB origins and
+ * falls back to `auto` detection elsewhere.
  */
-export async function resolveProviderPreset(provider: RequestProvider, context: any): Promise<ProviderPreset | null> {
+export async function resolveProviderPreset(
+  provider: RequestProvider,
+  context: any,
+): Promise<ResolvedProviderPreset | null> {
   if (provider === 'none') {
     return null
+  }
+
+  if (provider === 'cnb') {
+    return resolveExplicitCnbPreset(context)
   }
 
   if (provider === 'cnb-oauth') {
@@ -17,34 +33,57 @@ export async function resolveProviderPreset(provider: RequestProvider, context: 
     // while the raw `remote.origin.url` would hide a CNB alias such as `cnb:group/repo.git`.
     const origin = await gitOutput(['remote', 'get-url', 'origin'], context)
     if (origin && isCnbRemote(origin)) {
-      return 'cnb-oauth'
+      return { kind: 'cnb-oauth', provider: 'cnb-oauth' }
     }
   }
 
   // OAuth creation only exists for CNB, so cnb-oauth falls back to auto detection elsewhere; this keeps a global
   // cnb-oauth setting usable in GitHub/GitLab repositories.
   if (provider === 'auto' || provider === 'cnb-oauth') {
-    return detectProviderPreset(await readOriginUrl(context), context)
+    return detectProviderPreset(await readOriginCandidates(context), context)
   }
 
-  return provider
+  if (provider === 'github') {
+    return { kind: 'github', provider: 'github' }
+  }
+
+  return { kind: 'gitlab', provider: 'gitlab' }
 }
 
-async function detectProviderPreset(origin: string | null, context: any): Promise<ProviderPreset | null> {
-  if (!origin) {
-    return null
+async function resolveExplicitCnbPreset(context: any): Promise<ResolvedProviderPreset> {
+  if (await hasGitSubcommand('cnb', context)) {
+    return { kind: 'cnb-git', provider: 'cnb' }
   }
 
-  if (isCnbRemote(origin) && (await hasGitSubcommand('cnb', context))) {
-    return 'cnb'
+  if (await hasExecutable('cnb', context)) {
+    const origins = await readOriginCandidates(context)
+    return { kind: 'cnb-cli', provider: 'cnb', remote: resolveCnbRemote(origins) }
   }
 
-  if (isGitHubRemote(origin) && (await hasExecutable('gh', context))) {
-    return 'github'
-  }
+  return { kind: 'cnb-git', provider: 'cnb' }
+}
 
-  if (isGitLabRemote(origin) && (await hasExecutable('glab', context))) {
-    return 'gitlab'
+async function detectProviderPreset(origins: string[], context: any): Promise<ResolvedProviderPreset | null> {
+  for (const origin of origins) {
+    if (isCnbRemote(origin)) {
+      if (await hasGitSubcommand('cnb', context)) {
+        return { kind: 'cnb-git', provider: 'cnb' }
+      }
+
+      if (await hasExecutable('cnb', context)) {
+        return { kind: 'cnb-cli', provider: 'cnb', remote: parseCnbRemote(origin) }
+      }
+
+      return null
+    }
+
+    if (isGitHubRemote(origin)) {
+      return (await hasExecutable('gh', context)) ? { kind: 'github', provider: 'github' } : null
+    }
+
+    if (isGitLabRemote(origin)) {
+      return (await hasExecutable('glab', context)) ? { kind: 'gitlab', provider: 'gitlab' } : null
+    }
   }
 
   return null
@@ -60,11 +99,23 @@ async function hasGitSubcommand(command: string, context: any) {
   return Boolean(output && !/not a git command|不是 git 命令|No manual entry/u.test(output))
 }
 
-async function readOriginUrl(context: any) {
-  return (
-    (await gitOutput(['config', '--get', 'remote.origin.url'], context)) ??
-    (await gitOutput(['remote', 'get-url', 'origin'], context))
+async function readOriginCandidates(context: any): Promise<string[]> {
+  const rewritten = await gitOutput(['remote', 'get-url', 'origin'], context)
+  const raw = await gitOutput(['config', '--get', 'remote.origin.url'], context)
+  return [rewritten, raw].filter(
+    (value, index, list): value is string => Boolean(value) && list.indexOf(value) === index,
   )
+}
+
+function resolveCnbRemote(origins: string[]): CnbRemote | null {
+  for (const origin of origins) {
+    const remote = parseCnbRemote(origin)
+    if (remote) {
+      return remote
+    }
+  }
+
+  return null
 }
 
 async function hasExecutable(command: string, context: any) {
@@ -77,6 +128,11 @@ async function hasExecutable(command: string, context: any) {
 }
 
 function isCnbRemote(origin: string) {
+  const parsed = parseCnbRemote(origin)
+  if (parsed) {
+    return parsed.host === 'cnb.cool' || parsed.host.endsWith('.cnb.cool')
+  }
+
   return /(^|[/:@.])cnb\.cool([/:.]|$)/iu.test(origin)
 }
 

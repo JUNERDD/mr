@@ -169,12 +169,12 @@ VS Code 对外部工具已创建的 worktree 依赖自己的发现设置。建�
 
 合并请求 provider 默认是 `auto`，会按当前 `origin` 自动识别仓库类型，并且只在对应命令可用时启用预设：
 
-- CNB remote：如果环境中可用 `git cnb`，执行 `git cnb pull create`，兼容旧行为。
+- CNB remote：优先检测 `git cnb` 并执行 `git cnb pull create`（兼容旧行为）；未安装 `git cnb` 但环境中可用 `@cnbcool/cnb-cli`（`cnb`）时，自动从 `origin`（支持 HTTPS、SSH 及多级分组路径如 `org/sub/repo`）解析 `--repo`，调用 `cnb pulls post-pull` 创建合并请求并输出 PR 链接。
 - GitHub remote：如果环境中可用 `gh`，执行 `gh pr create`。
 - GitLab remote：如果环境中可用 `glab`，执行 `glab mr create`。
 - 无法识别或 provider 为 `none`：只用标准 Git 推送分支，并提示在 Git 平台手动创建合并请求。
 
-需要固定 provider 时，配置 `mr.requestProvider` 或 `MR_REQUEST_PROVIDER`；固定为 `cnb`、`github` 或 `gitlab` 会直接使用对应预设，不再按 remote 重新判断；`cnb-oauth` 只在 CNB remote 上生效，其他 remote 按 `auto` 判断：
+需要固定 provider 时，配置 `mr.requestProvider` 或 `MR_REQUEST_PROVIDER`；固定为 `cnb`、`github` 或 `gitlab` 会直接使用对应预设，不再按 remote 重新判断（其中 `cnb` 同样优先使用 `git cnb`，未安装时自动回退到 `cnb` CLI）；`cnb-oauth` 只在 CNB remote 上生效，其他 remote 按 `auto` 判断：
 
 ```text
 auto
@@ -185,7 +185,7 @@ github
 gitlab
 ```
 
-`cnb-oauth` 是 CNB 的另一种创建方式：不依赖 `git cnb`，而是调用 `cnb` CLI 已保存的 OAuth 登录（先执行一次 `cnb login --host cnb.cool`）创建合并请求，成功后输出 `https://cnb.cool/<仓库>/-/pulls/<编号>`。它不需要 shell 包装函数或导出 Token，任何环境直接运行 `mr` 都行；`auto` 不会选它，需要显式设置，可以直接设为全局默认：
+`cnb-oauth` 是 CNB 的强制 OAuth 模式：显式调用 `cnb` CLI 已保存的 OAuth 登录（先执行一次 `cnb login --host cnb.cool`）创建合并请求，成功后输出 `https://cnb.cool/<仓库>/-/pulls/<编号>`。与 `auto` / `cnb` 自动选用 `cnb` CLI（沿用 `cnb` 自身认证顺序：环境变量 `CNB_TOKEN` 或已保存登录）不同，`cnb-oauth` 会主动剥离继承的 `CNB_*` 环境变量以避免覆盖 OAuth 登录，因此 `auto` 不会选它，需要显式设置，可以直接设为全局默认：
 
 ```sh
 mr --config --global --request-provider cnb-oauth

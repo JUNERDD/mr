@@ -1,6 +1,6 @@
 {
   "name": "mr",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "description": "Generic Git merge request branch helper CLI.",
   "keywords": [
     "cli",

@@ -58,6 +58,11 @@ async function writeFakeGitCnb(bin: string) {
   await chmod(join(bin, 'git-cnb'), 0o755)
 }
 
+async function writeFakeGh(bin: string) {
+  await writeFile(join(bin, 'gh'), ['#!/bin/sh', 'if [ "$1" = "--version" ]; then exit 0; fi', 'exit 1', ''].join('\n'))
+  await chmod(join(bin, 'gh'), 0o755)
+}
+
 function captureUi() {
   let output = ''
   const ui = createUi({
@@ -146,6 +151,7 @@ test('auto and cnb providers detect @cnbcool/cnb-cli alongside git-cnb with clea
     await mkdir(binBoth)
     await mkdir(binEmpty)
     await writeFakeCnb(binCnbOnly)
+    await writeFakeGh(binCnbOnly)
     await writeFakeCnb(binBoth)
     await writeFakeGitCnb(binBoth)
     await execFileAsync('git', ['init', repo])
@@ -179,11 +185,17 @@ test('auto and cnb providers detect @cnbcool/cnb-cli alongside git-cnb with clea
     assert.match(aliasAuto.effective ?? '', /--repo hixcode\/hix\/ai-collection/u)
     await execFileAsync('git', ['config', '--unset', 'url.https://cnb.cool/.insteadOf'])
 
-    // A GitHub repository whose name contains `cnb.cool` must not be misclassified as CNB.
+    // A GitHub repository whose name contains `cnb.cool` must resolve as GitHub, not CNB.
     await execFileAsync('git', ['remote', 'set-url', 'origin', 'https://github.com/example/cnb.cool.git'])
     const githubNamedCnb = await readRequestCommandSettings(context)
-    assert.equal(githubNamedCnb.effective, null)
-    assert.equal(githubNamedCnb.provider, 'auto')
+    assert.equal(githubNamedCnb.effective, 'gh pr create --fill --head "$MR_SOURCE_BRANCH" --base "$MR_TARGET_BRANCH"')
+    assert.equal(githubNamedCnb.provider, 'github')
+
+    // An unknown host whose repo name contains `cnb.cool` must not match CNB either.
+    await execFileAsync('git', ['remote', 'set-url', 'origin', 'https://example.com/example/cnb.cool.git'])
+    const unknownNamedCnb = await readRequestCommandSettings(context)
+    assert.equal(unknownNamedCnb.effective, null)
+    assert.equal(unknownNamedCnb.provider, 'auto')
 
     // Explicit `cnb` provider works on self-hosted CNB origins and outside Git repositories.
     await execFileAsync('git', ['remote', 'set-url', 'origin', 'https://cnb.example.com/group/sub/repo.git'])
